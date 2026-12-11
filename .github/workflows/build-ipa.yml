@@ -14,48 +14,6 @@ jobs:
       - name: Checkout main repository
         uses: actions/checkout@v7
 
-      - name: Checkout tags translation data
-        uses: actions/checkout@v7
-        with:
-          repository: Eslzzyl/pixiv-tags-data
-          token: ${{ secrets.PIXIV_TAGS_READ_TOKEN }}
-          path: .tag-data
-          sparse-checkout: tags.json
-          sparse-checkout-cone-mode: false
-          fetch-depth: 1
-          persist-credentials: false
-
-      - name: Prepare tag translations
-        id: tag-data
-        shell: bash
-        run: |
-          set -euo pipefail
-
-          test -s .tag-data/tags.json
-          jq -e '
-            type == "object" and
-            (.timestamp | type == "string") and
-            (.tags | type == "object" and length > 0)
-          ' .tag-data/tags.json >/dev/null
-
-          tags_count=$(jq -r '.tags | length' .tag-data/tags.json)
-          echo "Tag count: $tags_count"
-          echo "count=$tags_count" >> "$GITHUB_OUTPUT"
-
-          mkdir -p Resources
-          jq -cS . .tag-data/tags.json > Resources/tags.json
-          test -s Resources/tags.json
-
-          tags_commit=$(git -C .tag-data rev-parse HEAD)
-          echo "commit=$tags_commit" >> "$GITHUB_OUTPUT"
-          echo "Using pixiv-tags-data commit: $tags_commit"
-          {
-            echo "## Tag data"
-            echo "- Repository: Eslzzyl/pixiv-tags-data"
-            echo "- Commit: $tags_commit"
-            echo "- Tags: $tags_count"
-          } >> "$GITHUB_STEP_SUMMARY"
-
       - name: Read Xcode version
         id: xcode
         shell: bash
@@ -79,7 +37,7 @@ jobs:
         uses: actions/cache@v5
         with:
           path: build/derived_data/Build
-          key: ${{ runner.os }}-${{ runner.arch }}-${{ steps.xcode.outputs.version }}-ios-xcode-build-${{ hashFiles('Pixiv-SwiftUI.xcodeproj/project.pbxproj', 'Pixiv-SwiftUI.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved') }}-${{ steps.tag-data.outputs.commit }}-${{ github.sha }}
+          key: ${{ runner.os }}-${{ runner.arch }}-${{ steps.xcode.outputs.version }}-ios-xcode-build-${{ hashFiles('Pixiv-SwiftUI.xcodeproj/project.pbxproj', 'Pixiv-SwiftUI.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved', 'Resources/tags.json') }}-${{ github.sha }}
           restore-keys: |
             ${{ runner.os }}-${{ runner.arch }}-${{ steps.xcode.outputs.version }}-ios-xcode-build-
             ${{ runner.os }}-${{ runner.arch }}-ios-xcode-build-
