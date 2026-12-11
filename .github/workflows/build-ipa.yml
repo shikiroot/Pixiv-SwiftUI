@@ -1,0 +1,98 @@
+name: Build iOS IPA
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-ios:
+    runs-on: xcode-27
+    timeout-minutes: 90
+    steps:
+      - name: Checkout main repository
+        uses: actions/checkout@v7
+
+      - name: Checkout tags translation data
+        uses: actions/checkout@v7
+        with:
+          repository: Eslzzyl/pixiv-tags-data
+          token: ${{ secrets.PIXIV_TAGS_READ_TOKEN }}
+          path: .tag-data
+          sparse-checkout: tags.json
+          sparse-checkout-cone-mode: false
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Prepare tag translations
+        id: tag-data
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          test -s .tag-data/tags.json
+          jq -e '
+            type == "object" and
+            (.timestamp | type == "string") and
+            (.tags | type == "object" and length > 0)
+          ' .tag-data/tags.json >/dev/null
+
+          tags_count=$(jq -r '.tags | length' .tag-data/tags.json)
+          echo "Tag count: $tags_count"
+          echo "count=$tags_count" >> "$GITHUB_OUTPUT"
+
+          mkdir -p Resources
+          jq -cS . .tag-data/tags.json > Resources/tags.json
+          test -s Resources/tags.json
+
+          tags_commit=$(git -C .tag-data rev-parse HEAD)
+          echo "commit=$tags_commit" >> "$GITHUB_OUTPUT"
+          echo "Using pixiv-tags-data commit: $tags_commit"
+          {
+            echo "## Tag data"
+            echo "- Repository: Eslzzyl/pixiv-tags-data"
+            echo "- Commit: $tags_commit"
+            echo "- Tags: $tags_count"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Read Xcode version
+        id: xcode
+        shell: bash
+        run: |
+          xcode_version=$(xcodebuild -version | tr '\n' '-' | tr ' ' '-' | sed 's/-$//')
+          echo "version=$xcode_version" >> "$GITHUB_OUTPUT"
+          echo "Using $xcode_version"
+
+      - name: Cache Swift packages
+        uses: actions/cache@v5
+        with:
+          path: |
+            build/derived_data/SourcePackages
+            ~/Library/Caches/org.swift.swiftpm
+          key: ${{ runner.os }}-${{ runner.arch }}-${{ steps.xcode.outputs.version }}-ios-spm-${{ hashFiles('Pixiv-SwiftUI.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved') }}
+          restore-keys: |
+            ${{ runner.os }}-${{ runner.arch }}-${{ steps.xcode.outputs.version }}-ios-spm-
+            ${{ runner.os }}-${{ runner.arch }}-ios-spm-
+
+      - name: Cache Xcode build data
+        uses: actions/cache@v5
+        with:
+          path: build/derived_data/Build
+          key: ${{ runner.os }}-${{ runner.arch }}-${{ steps.xcode.outputs.version }}-ios-xcode-build-${{ hashFiles('Pixiv-SwiftUI.xcodeproj/project.pbxproj', 'Pixiv-SwiftUI.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved') }}-${{ steps.tag-data.outputs.commit }}-${{ github.sha }}
+          restore-keys: |
+            ${{ runner.os }}-${{ runner.arch }}-${{ steps.xcode.outputs.version }}-ios-xcode-build-
+            ${{ runner.os }}-${{ runner.arch }}-ios-xcode-build-
+
+      - name: Build iOS IPA
+        env:
+          SKIP_PACKAGE_PLUGIN_VALIDATION: true
+        run: ./scripts/build_ipa.sh
+
+      - name: Upload IPA artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: Pixiv-SwiftUI.ipa
+          path: build/Pixiv-SwiftUI.ipa
+          if-no-files-found: error
+          retention-days: 7
